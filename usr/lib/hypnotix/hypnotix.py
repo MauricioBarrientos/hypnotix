@@ -23,6 +23,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("XApp", "1.0")
 from gi.repository import Gtk, Gdk, Gio, XApp, GdkPixbuf, GLib, Pango
+from logic import AppLogic
 
 import mpv
 import requests
@@ -38,24 +39,15 @@ setproctitle.setproctitle("hypnotix")
 
 # i18n
 APP = "hypnotix"
-LOCALE_DIR = "/usr/share/locale"
+DATA_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "share", APP))
+LOCALE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "share", "locale"))
 locale.bindtextdomain(APP, LOCALE_DIR)
 gettext.bindtextdomain(APP, LOCALE_DIR)
 gettext.textdomain(APP)
 _ = gettext.gettext
 
 
-PROVIDER_OBJ, PROVIDER_NAME = range(2)
-PROVIDER_TYPE_ID, PROVIDER_TYPE_NAME = range(2)
 
-GROUP_OBJ, GROUP_NAME = range(2)
-CHANNEL_OBJ, CHANNEL_NAME, CHANNEL_LOGO = range(3)
-
-COL_PROVIDER_NAME, COL_PROVIDER = range(2)
-
-PROVIDER_TYPE_URL = "url"
-PROVIDER_TYPE_LOCAL = "local"
-PROVIDER_TYPE_XTREAM = "xtream"
 
 UPDATE_BR_INTERVAL = 5
 
@@ -72,7 +64,7 @@ AUDIO_SAMPLE_FORMATS = {
 }
 
 COUNTRY_CODES = {}
-with open("/usr/share/hypnotix/countries.list") as f:
+with open(os.path.join(DATA_DIR, "countries.list")) as f:
     for line in f:
         line = line.strip()
         code, name = line.split(":")
@@ -126,9 +118,7 @@ class MainWindow:
         self.settings = Gio.Settings(schema_id="org.x.hypnotix")
         self.icon_theme = Gtk.IconTheme.get_default()
         self.manager = Manager(self.settings)
-        self.providers = []
         self.favorite_data = []
-        self.active_provider = None
         self.active_group = None
         self.active_serie = None
         self.marked_provider = None
@@ -141,6 +131,8 @@ class MainWindow:
         self.visible_search_results = 0
         self.mpv = None
         self.ia = IMDb()
+
+        self.app_logic = AppLogic(self)
 
         self.page_is_loading = False # used to ignore signals while we set widget states
 
@@ -163,7 +155,7 @@ class MainWindow:
         self.info_window = self.builder.get_object("stream_info_window")
 
         provider = Gtk.CssProvider()
-        provider.load_from_path("/usr/share/hypnotix/hypnotix.css")
+        provider.load_from_path(os.path.join(DATA_DIR, "hypnotix.css"))
         screen = Gdk.Display.get_default_screen(Gdk.Display.get_default())
         # I was unable to found instrospected version of this
         Gtk.StyleContext.add_provider_for_screen(
@@ -299,7 +291,7 @@ class MainWindow:
         self.new_ok_button.connect("clicked", self.on_new_ok_button)
         self.new_cancel_button.connect("clicked", self.on_new_cancel_button)
 
-        self.provider_ok_button.connect("clicked", self.on_provider_ok_button)
+        self.provider_ok_button.connect("clicked", self.app_logic.on_provider_ok_button)
         self.provider_cancel_button.connect("clicked", self.on_provider_cancel_button)
 
         self.name_entry.connect("changed", self.toggle_ok_sensitivity)
@@ -326,12 +318,12 @@ class MainWindow:
         self.pause_button.connect("clicked", self.on_pause_button)
         self.show_button.connect("clicked", self.on_show_button)
 
-        self.new_provider_button.connect("clicked", self.on_new_provider_button)
-        self.reset_providers_button.connect("clicked", self.on_reset_providers_button)
+        self.new_provider_button.connect("clicked", self.app_logic.on_new_provider_button)
+        self.reset_providers_button.connect("clicked", self.app_logic.on_reset_providers_button)
         self.delete_no_button.connect("clicked", self.on_delete_no_button)
-        self.delete_yes_button.connect("clicked", self.on_delete_yes_button)
+        self.delete_yes_button.connect("clicked", self.app_logic.on_delete_yes_button)
         self.reset_no_button.connect("clicked", self.on_reset_no_button)
-        self.reset_yes_button.connect("clicked", self.on_reset_yes_button)
+        self.reset_yes_button.connect("clicked", self.app_logic.on_reset_yes_button)
 
         self.browse_button.connect("clicked", self.on_browse_button)
 
@@ -352,7 +344,7 @@ class MainWindow:
         self.ytdlp_system_version_label.set_text(subprocess.getoutput("/usr/bin/yt-dlp --version"))
         if os.path.exists(os.path.expanduser("~/.cache/hypnotix/yt-dlp/yt-dlp")):
             self.ytdlp_local_version_label.set_text(subprocess.getoutput("~/.cache/hypnotix/yt-dlp/yt-dlp --version"))
-        self.ytdlp_update_button.connect("clicked", self.update_ytdlp)
+        self.ytdlp_update_button.connect("clicked", self.app_logic.update_ytdlp)
 
         # Dark mode manager
         # keep a reference to it (otherwise it gets randomly garbage collected)
@@ -409,17 +401,17 @@ class MainWindow:
         self.provider_type_combo.add_attribute(renderer, "text", PROVIDER_TYPE_NAME)
         self.provider_type_combo.set_model(model)
         self.provider_type_combo.set_active(0)  # Select 1st type
-        self.provider_type_combo.connect("changed", self.on_provider_type_combo_changed)
+        self.provider_type_combo.connect("changed", self.app_logic.on_provider_type_combo_changed)
 
-        self.tv_logo.set_from_surface(self.get_surface_for_file("/usr/share/hypnotix/pictures/tv.svg", 258, 258))
-        self.movies_logo.set_from_surface(self.get_surface_for_file("/usr/share/hypnotix/pictures/movies.svg", 258, 258))
-        self.series_logo.set_from_surface(self.get_surface_for_file("/usr/share/hypnotix/pictures/series.svg", 258, 258))
+        self.tv_logo.set_from_surface(self.get_surface_for_file(os.path.join(DATA_DIR, "pictures", "tv.svg"), 258, 258))
+        self.movies_logo.set_from_surface(self.get_surface_for_file(os.path.join(DATA_DIR, "pictures", "movies.svg"), 258, 258))
+        self.series_logo.set_from_surface(self.get_surface_for_file(os.path.join(DATA_DIR, "pictures", "series.svg"), 258, 258))
 
-        self.reload(page="landing_page")
+        self.app_logic.reload(page="landing_page")
 
         # Redownload playlists by default
         # This is going to get readjusted
-        self._timerid = GLib.timeout_add_seconds(self.reload_timeout_sec, self.force_reload)
+        self._timerid = GLib.timeout_add_seconds(self.reload_timeout_sec, self.app_logic.force_reload)
 
         self.window.show()
         self.playback_bar.hide()
@@ -440,15 +432,13 @@ class MainWindow:
         surface = Gdk.cairo_surface_create_from_pixbuf(pixbuf, scale)
         return surface
 
-    def get_surf_based_image(self, filename, width, height):
-        surf = self.get_surface_for_file(filename, width, height)
-        return Gtk.Image.new_from_surface(surf)
+    
 
     def add_flag(self, code, box):
         path = f"/usr/share/circle-flags-svg/{code.lower()}.svg"
         if os.path.exists(path):
             try:
-                image = self.get_surf_based_image(path, -1, 32)
+                image = self.app_logic.get_surf_based_image(path, -1, 32)
                 box.pack_start(image, False, False, 0)
             except Exception as e:
                 print("Could not load flag", path)
@@ -462,7 +452,7 @@ class MainWindow:
                 path = "/usr/share/hypnotix/pictures/badges/%s.%s" % (word, extension)
                 if os.path.exists(path):
                     try:
-                        image = self.get_surf_based_image(path, -1, 32)
+                        image = self.app_logic.get_surf_based_image(path, -1, 32)
                         box.pack_start(image, False, False, 0)
                         added_words.append(word)
                         break
@@ -477,7 +467,7 @@ class MainWindow:
             self.categories_flowbox.remove(child)
         self.active_group = None
         found_groups = False
-        for group in self.active_provider.groups:
+        for group in self.app_logic.active_provider.groups:
             if group.group_type != self.content_type:
                 continue
             found_groups = True
@@ -520,17 +510,17 @@ class MainWindow:
             if group is not None:
                 self.show_channels(group.channels)
             else:
-                self.show_channels(self.active_provider.channels)
+                self.show_channels(self.app_logic.active_provider.channels)
         elif self.content_type == MOVIES_GROUP:
             if group is not None:
                 self.show_vod(group.channels)
             else:
-                self.show_vod(self.active_provider.movies)
+                self.show_vod(self.app_logic.active_provider.movies)
         elif self.content_type == SERIES_GROUP:
             if group is not None:
                 self.show_vod(group.series)
             else:
-                self.show_vod(self.active_provider.series)
+                self.show_vod(self.app_logic.active_provider.series)
 
     def show_favorites(self, widget=None):
         self.content_type = TV_GROUP
@@ -551,14 +541,14 @@ class MainWindow:
 
             logos_to_refresh = []
             for channel in channels:
-                image = Gtk.Image().new_from_surface(self.get_channel_surface(channel.logo_path))
+                image = Gtk.Image().new_from_surface(self.app_logic.get_channel_surface(channel.logo_path))
                 logos_to_refresh.append((channel, image))
                 self.channels_listbox.add(ChannelWidget(channel, image))
 
             self.channels_listbox.show_all()
             self.visible_search_results = len(self.channels_listbox.get_children())
             if len(logos_to_refresh) > 0:
-                self.download_channel_logos(logos_to_refresh)
+                self.app_logic.download_channel_logos(logos_to_refresh)
         else:
             self.sidebar.hide()
 
@@ -579,7 +569,7 @@ class MainWindow:
             label.set_max_width_chars(30)
             label.set_ellipsize(Pango.EllipsizeMode.END)
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            image = Gtk.Image().new_from_surface(self.get_channel_surface(item.logo_path))
+            image = Gtk.Image().new_from_surface(self.app_logic.get_channel_surface(item.logo_path))
             logos_to_refresh.append((item, image))
             box.pack_start(image, False, False, 0)
             box.pack_start(label, False, False, 0)
@@ -588,7 +578,7 @@ class MainWindow:
             self.vod_flowbox.add(button)
         self.vod_flowbox.show_all()
         if len(logos_to_refresh) > 0:
-            self.download_channel_logos(logos_to_refresh)
+            self.app_logic.download_channel_logos(logos_to_refresh)
 
     def remove_word(self, word, string):
         if " " not in string:
@@ -603,8 +593,8 @@ class MainWindow:
         self.active_serie = serie
         # If we are using xtream provider
         # Load every Episodes of every Season for this Series
-        if self.active_provider.type_id == "xtream":
-            self.x.get_series_info_by_id(self.active_serie)
+        if self.app_logic.active_provider.type_id == "xtream":
+            self.app_logic.x.get_series_info_by_id(self.active_serie)
 
         self.navigate_to("episodes_page")
         for child in self.episodes_box.get_children():
@@ -627,7 +617,7 @@ class MainWindow:
                 label.set_max_width_chars(30)
                 label.set_ellipsize(Pango.EllipsizeMode.END)
                 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-                image = Gtk.Image().new_from_surface(self.get_channel_surface(episode.logo_path))
+                image = Gtk.Image().new_from_surface(self.app_logic.get_channel_surface(episode.logo_path))
                 logos_to_refresh.append((episode, image))
                 box.pack_start(image, False, False, 0)
                 box.pack_start(label, False, False, 0)
@@ -637,7 +627,7 @@ class MainWindow:
         self.episodes_box.show_all()
 
         if len(logos_to_refresh) > 0:
-            self.download_channel_logos(logos_to_refresh)
+            self.app_logic.download_channel_logos(logos_to_refresh)
 
     def on_vod_movie_button_clicked(self, widget, channel):
         self.active_channel = channel
@@ -662,54 +652,9 @@ class MainWindow:
     def on_ytdlp_local_switch_activated(self, widget, data=None):
         self.settings.set_boolean("use-local-ytdlp", widget.get_active())
         if widget.get_active():
-            self.update_ytdlp()
+            self.app_logic.update_ytdlp()
 
-    def update_ytdlp(self, widget=None):
-        path = os.path.expanduser("~/.cache/hypnotix/yt-dlp")
-        os.chdir(path)
-        if os.path.exists("yt-dlp"):
-            subprocess.getoutput("./yt-dlp --update")
-        else:
-            subprocess.getoutput("wget https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp")
-            subprocess.getoutput("chmod a+rx ./yt-dlp")
-        self.ytdlp_local_version_label.set_text(subprocess.getoutput("~/.cache/hypnotix/yt-dlp/yt-dlp --version"))
-
-    @async_function
-    def download_channel_logos(self, logos_to_refresh):
-        headers = {
-            "User-Agent": self.settings.get_string("user-agent"),
-            "Referer": self.settings.get_string("http-referer"),
-        }
-        for channel, image in logos_to_refresh:
-            if channel.logo_path is None:
-                continue
-            if os.path.isfile(channel.logo_path):
-                continue
-            try:
-                response = requests.get(channel.logo, headers=headers, timeout=10, stream=True)
-                if response.status_code == 200:
-                    response.raw.decode_content = True
-                    with open(channel.logo_path, "wb") as f:
-                        shutil.copyfileobj(response.raw, f)
-                        self.refresh_channel_logo(channel, image)
-            except Exception as e:
-                print(e)
-
-    @idle_function
-    def refresh_channel_logo(self, channel, image):
-        image.set_from_surface(self.get_channel_surface(channel.logo_path))
-
-    def get_channel_surface(self, path):
-        try:
-            if self.content_type == TV_GROUP:
-                surface = self.get_surface_for_file(path, 64, 32)
-            elif self.content_type == MOVIES_GROUP:
-                surface = self.get_surface_for_file(path, 200, 200)
-            else:
-                surface = self.get_surface_for_file(path, 200, 200)
-        except Exception:
-            surface = self.get_surface_for_file("/usr/share/hypnotix/generic_tv_logo.png", 22, 22)
-        return surface
+    
 
     def on_go_back_button(self, widget=None):
         self.navigate_to(self.back_page)
@@ -736,7 +681,7 @@ class MainWindow:
     def on_search(self):
         self.visible_search_results = 0
         channels = []
-        for channel in self.active_provider.channels:
+        for channel in self.app_logic.active_provider.channels:
             if self.latest_search_bar_text in channel.name.lower():
                 channels.append(channel)
         self.show_channels(channels)
@@ -761,7 +706,7 @@ class MainWindow:
         self.search_button.show()
         self.fullscreen_button.hide()
         self.stack.set_visible_child_name(page)
-        provider = self.active_provider
+        provider = self.app_logic.active_provider
         self.back_page = "landing_page"
         if page == "landing_page":
             self.headerbar.set_title("Hypnotix")
@@ -855,7 +800,7 @@ class MainWindow:
             self.headerbar.set_subtitle(_("Reset providers"))
 
     def open_keyboard_shortcuts(self, widget):
-        gladefile = "/usr/share/hypnotix/shortcuts.ui"
+        gladefile = os.path.join(DATA_DIR, "shortcuts.ui")
         builder = Gtk.Builder()
         builder.set_translation_domain(APP)
         builder.add_from_file(gladefile)
@@ -1122,7 +1067,7 @@ class MainWindow:
     def refresh_providers_page(self):
         for child in self.providers_flowbox.get_children():
             self.providers_flowbox.remove(child)
-        for provider in self.providers:
+        for provider in self.app_logic.providers:
             labels_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             image = Gtk.Image()
             image.set_from_icon_name("tv-symbolic", Gtk.IconSize.BUTTON)
@@ -1146,9 +1091,9 @@ class MainWindow:
                 label.set_text(gettext.ngettext("%d series", "%d series", num) % num)
                 labels_box.pack_start(label, False, False, 0)
             button = Gtk.Button()
-            button.connect("clicked", self.on_provider_selected, provider)
+            button.connect("clicked", self.app_logic.on_provider_selected, provider)
             label = Gtk.Label()
-            if provider == self.active_provider:
+            if provider == self.app_logic.active_provider:
                 label.set_text("%s %d (active)" % (provider.name, len(provider.channels)))
             else:
                 label.set_text(provider.name)
@@ -1160,7 +1105,7 @@ class MainWindow:
             # Edit button
             button = Gtk.Button()
             button.set_relief(Gtk.ReliefStyle.NONE)
-            button.connect("clicked", self.on_edit_button_clicked, provider)
+            button.connect("clicked", self.app_logic.on_edit_button_clicked, provider)
             image = Gtk.Image()
             image.set_from_icon_name("xapp-edit-symbolic", Gtk.IconSize.BUTTON)
             button.set_tooltip_text(_("Edit"))
@@ -1170,7 +1115,7 @@ class MainWindow:
             # Clear icon cache button
             button = Gtk.Button()
             button.set_relief(Gtk.ReliefStyle.NONE)
-            button.connect("clicked", self.on_clear_icon_cache_button_clicked, provider)
+            button.connect("clicked", self.app_logic.on_clear_icon_cache_button_clicked, provider)
             image = Gtk.Image()
             image.set_from_icon_name("edit-clear-symbolic", Gtk.IconSize.BUTTON)
             button.set_tooltip_text(_("Clear icon cache"))
@@ -1180,7 +1125,7 @@ class MainWindow:
             # Remove button
             button = Gtk.Button()
             button.set_relief(Gtk.ReliefStyle.NONE)
-            button.connect("clicked", self.on_delete_button_clicked, provider)
+            button.connect("clicked", self.app_logic.on_delete_button_clicked, provider)
             image = Gtk.Image()
             image.set_from_icon_name("edit-delete-symbolic", Gtk.IconSize.BUTTON)
             button.set_tooltip_text(_("Remove"))
@@ -1191,11 +1136,7 @@ class MainWindow:
 
         self.providers_flowbox.show_all()
 
-    def on_provider_selected(self, widget, provider):
-        self.active_provider = provider
-        self.settings.set_string("active-provider", provider.name)
-        self.init_channels_listbox()
-        self.navigate_to("landing_page")
+    
 
     def open_new_channel(self, widget):
         self.new_name_entry.grab_focus()
@@ -1208,66 +1149,19 @@ class MainWindow:
     def open_preferences(self, widget):
         self.navigate_to("preferences_page")
 
-    def on_new_provider_button(self, widget):
-        self.name_entry.set_text("")
-        self.url_entry.set_text("")
-        self.set_provider_type(PROVIDER_TYPE_URL)
-        model = self.provider_type_combo.get_model()
-        iter = model.get_iter_first()
-        while iter:
-            type_id = model.get_value(iter, PROVIDER_TYPE_ID)
-            if type_id == PROVIDER_TYPE_URL:
-                self.provider_type_combo.set_active_iter(iter)
-                break
-            iter = model.iter_next(iter)
-        self.navigate_to("add_page")
-        self.edit_mode = False
-        self.provider_ok_button.set_sensitive(False)
-        self.name_entry.grab_focus()
+    
 
-    def on_reset_providers_button(self, widget):
-        self.navigate_to("reset_page")
+    
 
     def on_close_info_window(self, widget, event):
         self.info_window.hide()
         return True
 
-    @async_function
-    def on_clear_icon_cache_button_clicked(self, widget, provider: Provider):
-        for channel in provider.channels:
-            if channel.logo_path:
-                Path(channel.logo_path).unlink(missing_ok=True)
+    
 
-    def on_delete_button_clicked(self, widget, provider):
-        self.navigate_to("delete_page", provider.name)
-        self.marked_provider = provider
+    
 
-    def on_edit_button_clicked(self, widget, provider):
-        self.marked_provider = provider
-        self.name_entry.set_text(provider.name)
-        self.username_entry.set_text(provider.username)
-        self.password_entry.set_text(provider.password)
-        self.epg_entry.set_text(provider.epg)
-        if provider.type_id == PROVIDER_TYPE_LOCAL:
-            self.url_entry.set_text("")
-            self.path_entry.set_text(provider.url)
-        else:
-            self.path_entry.set_text("")
-            self.url_entry.set_text(provider.url)
-
-        model = self.provider_type_combo.get_model()
-        iter = model.get_iter_first()
-        while iter:
-            type_id = model.get_value(iter, PROVIDER_TYPE_ID)
-            if provider.type_id == type_id:
-                self.provider_type_combo.set_active_iter(iter)
-                break
-            iter = model.iter_next(iter)
-        self.edit_mode = True
-        self.navigate_to("add_page", provider.name)
-        self.provider_ok_button.set_sensitive(True)
-        self.name_entry.grab_focus()
-        self.set_provider_type(provider.type_id)
+    
 
     def on_delete_no_button(self, widget):
         self.navigate_to("providers_page")
@@ -1275,16 +1169,9 @@ class MainWindow:
     def on_reset_no_button(self, widget):
         self.navigate_to("providers_page")
 
-    def on_delete_yes_button(self, widget):
-        self.providers.remove(self.marked_provider)
-        if self.active_provider == self.marked_provider:
-            self.active_provider = None
-        self.marked_provider = None
-        self.save()
+    
 
-    def on_reset_yes_button(self, widget):
-        self.settings.reset("providers")
-        self.reload(page="providers_page")
+    
 
     def on_browse_button(self, widget):
         dialog = Gtk.FileChooserDialog(parent=self.window, action=Gtk.FileChooserAction.OPEN)
@@ -1302,16 +1189,9 @@ class MainWindow:
     #### PREFERENCES #####
     ######################
 
-    def save(self):
-        provider_strings = []
-        for provider in self.providers:
-            provider_strings.append(provider.get_info())
-        self.settings.set_strv("providers", provider_strings)
-        self.reload(page="providers_page", refresh=True)
+    
 
-    def on_provider_type_combo_changed(self, widget):
-        type_id = self.provider_type_combo.get_model()[self.provider_type_combo.get_active()][PROVIDER_TYPE_ID]
-        self.set_provider_type(type_id)
+    
 
     def set_provider_type(self, type_id):
         widgets = [
@@ -1354,21 +1234,7 @@ class MainWindow:
         for widget in visible_widgets:
             widget.show()
 
-    def on_provider_ok_button(self, widget):
-        type_id = self.provider_type_combo.get_model()[self.provider_type_combo.get_active()][PROVIDER_TYPE_ID]
-        name = self.name_entry.get_text()
-        if self.edit_mode:
-            provider = self.marked_provider
-            provider.name = name
-        else:
-            provider = Provider(name=name, provider_info=None)
-            self.providers.append(provider)
-        provider.type_id = type_id
-        provider.url = self.get_url()
-        provider.username = self.username_entry.get_text()
-        provider.password = self.password_entry.get_text()
-        provider.epg = self.epg_entry.get_text()
-        self.save()
+    
 
     def on_new_ok_button(self, widget):
         name = self.new_name_entry.get_text()
@@ -1390,7 +1256,7 @@ class MainWindow:
     def toggle_ok_sensitivity(self, widget=None):
         if self.name_entry.get_text() == "":
             self.provider_ok_button.set_sensitive(False)
-        elif self.get_url() == "":
+        elif self.app_logic.get_url() == "":
             self.provider_ok_button.set_sensitive(False)
         else:
             self.provider_ok_button.set_sensitive(True)
@@ -1403,22 +1269,7 @@ class MainWindow:
             if "://" not in widget.get_text():
                 self.new_ok_button.set_sensitive(False)
 
-    def get_url(self):
-        type_id = self.provider_type_combo.get_model()[self.provider_type_combo.get_active()][PROVIDER_TYPE_ID]
-        if type_id == PROVIDER_TYPE_LOCAL:
-            widget = self.path_entry
-        else:
-            widget = self.url_entry
-
-        url = widget.get_text().strip()
-        if url == "":
-            return ""
-        if "://" not in url:
-            if type_id == PROVIDER_TYPE_LOCAL:
-                url = "file://%s" % url
-            else:
-                url = "http://%s" % url
-        return url
+    
 
     ##############################
     def open_info(self, widget):
@@ -1526,7 +1377,7 @@ class MainWindow:
         shift = modifier == Gdk.ModifierType.SHIFT_MASK
 
         if ctrl and event.keyval == Gdk.KEY_r:
-            self.reload(page=None, refresh=True)
+            self.app_logic.reload(page=None, refresh=True)
         elif ctrl and event.keyval == Gdk.KEY_f:
             if self.search_button.get_active():
                 self.search_button.set_active(False)
@@ -1561,101 +1412,9 @@ class MainWindow:
         #     # Same as click
         # #    pass
 
-    @async_function
-    def reload(self, page=None, refresh=False):
-        self.favorite_data = self.manager.load_favorites()
-        self.status(_("Loading providers..."))
-        self.providers = []
-        for provider_info in self.settings.get_strv("providers"):
-            try:
-                provider = Provider(name=None, provider_info=provider_info)
+    
 
-                # Add provider to list. This must be done so that it shows up in the
-                # list of providers for editing.
-                self.providers.append(provider)
-
-                if provider.type_id != "xtream":
-                    # Download M3U
-                    if refresh:
-                        self.status(_("Downloading playlist..."), provider)
-                    else:
-                        self.status(_("Getting playlist..."), provider)
-                    ret = self.manager.get_playlist(provider, refresh=refresh)
-                    if ret:
-                        self.status(_("Checking playlist..."), provider)
-                        if self.manager.check_playlist(provider):
-                            self.status(_("Loading channels..."), provider)
-                            self.manager.load_channels(provider)
-                            if provider.name == self.settings.get_string("active-provider"):
-                                self.active_provider = provider
-                            self.status(None)
-                            print("%s: %d channels, %d groups, %d series, %d movies" % (provider.name, \
-                                len(provider.channels), len(provider.groups), len(provider.series), len(provider.movies)))
-                    else:
-                        self.status(_("Failed to download playlist from %s") %  provider.name, provider)
-
-                else:
-                    # Load xtream class
-                    from xtream import XTream
-
-                    # Download via Xtream
-                    self.x = XTream(
-                        provider.name,
-                        provider.username,
-                        provider.password,
-                        provider.url,
-                        hide_adult_content=False,
-                        user_agent=self.settings.get_string("user-agent"),
-                        cache_path=PROVIDERS_PATH,
-                    )
-                    if self.x.auth_data != {}:
-                        print("XTREAM `{}` Loading Channels".format(provider.name))
-                        # Save default cursor
-                        current_cursor = self.window.get_window().get_cursor()
-                        # Set waiting cursor
-                        self.window.get_window().set_cursor(Gdk.Cursor.new_from_name(Gdk.Display.get_default(), "wait"))
-                        # Load data
-                        self.x.load_iptv()
-                        # Restore default cursor
-                        self.window.get_window().set_cursor(current_cursor)
-                        # Inform Provider of data
-                        provider.channels = self.x.channels
-                        provider.movies = self.x.movies
-                        provider.series = self.x.series
-                        provider.groups = self.x.groups
-
-                        # Change redownload timeout
-                        self.reload_timeout_sec = 60 * 60 * 2  # 2 hours
-                        if self._timerid:
-                            GLib.source_remove(self._timerid)
-                        self._timerid = GLib.timeout_add_seconds(self.reload_timeout_sec, self.force_reload)
-
-                        # If no errors, approve provider
-                        if provider.name == self.settings.get_string("active-provider"):
-                            self.active_provider = provider
-                        self.status(None)
-                    else:
-                        print("XTREAM Authentication Failed")
-
-            except Exception as e:
-                print(e)
-                traceback.print_exc()
-                print("Couldn't parse provider info: ", provider_info)
-
-        # If there are more than 1 providers and no Active Provider, set to the first one
-        if len(self.providers) > 0 and self.active_provider is None:
-            self.active_provider = self.providers[0]
-
-        self.refresh_providers_page()
-
-        if page is not None:
-            self.navigate_to(page)
-        self.status(None)
-        self.latest_search_bar_text = None
-
-    def force_reload(self):
-        self.reload(page=None, refresh=True)
-        return False
+    
 
     @idle_function
     def status(self, string, provider=None):
