@@ -1,15 +1,13 @@
 import os
 import shutil
-import subprocess
 import traceback
-from functools import partial
 from pathlib import Path
 
 import requests
-from gi.repository import GLib, Gdk, GdkPixbuf
+from gi.repository import GLib, Gdk, Gtk
 
-from common import Manager, Provider, Channel, MOVIES_GROUP, PROVIDERS_PATH, SERIES_GROUP, TV_GROUP, async_function, idle_function
-from xtream import XTream
+from common import Provider, MOVIES_GROUP, PROVIDERS_PATH, TV_GROUP, async_function, idle_function
+
 
 PROVIDER_OBJ, PROVIDER_NAME = range(2)
 PROVIDER_TYPE_ID, PROVIDER_TYPE_NAME = range(2)
@@ -24,7 +22,7 @@ PROVIDER_TYPE_LOCAL = "local"
 PROVIDER_TYPE_XTREAM = "xtream"
 
 class AppLogic:
-    def __init__(self, main_window):
+    def __init__(self, main_window, gettext_function):
         self.main_window = main_window
         self.settings = main_window.settings
         self.manager = main_window.manager
@@ -32,11 +30,12 @@ class AppLogic:
         self.providers = []
         self.active_provider = None
         self.x = None # for xtream
+        self._ = gettext_function
 
     @async_function
     def reload(self, page=None, refresh=False):
         self.main_window.favorite_data = self.manager.load_favorites()
-        self.main_window.status(_("Loading providers..."))
+        self.main_window.status(self._("Loading providers..."))
         self.providers = []
         for provider_info in self.settings.get_strv("providers"):
             try:
@@ -49,14 +48,14 @@ class AppLogic:
                 if provider.type_id != "xtream":
                     # Download M3U
                     if refresh:
-                        self.main_window.status(_("Downloading playlist..."), provider)
+                        self.main_window.status(self._("Downloading playlist..."), provider)
                     else:
-                        self.main_window.status(_("Getting playlist..."), provider)
+                        self.main_window.status(self._("Getting playlist..."), provider)
                     ret = self.manager.get_playlist(provider, refresh=refresh)
                     if ret:
-                        self.main_window.status(_("Checking playlist..."), provider)
+                        self.main_window.status(self._("Checking playlist..."), provider)
                         if self.manager.check_playlist(provider):
-                            self.main_window.status(_("Loading channels..."), provider)
+                            self.main_window.status(self._("Loading channels..."), provider)
                             self.manager.load_channels(provider)
                             if provider.name == self.settings.get_string("active-provider"):
                                 self.active_provider = provider
@@ -64,11 +63,11 @@ class AppLogic:
                             print("%s: %d channels, %d groups, %d series, %d movies" % (provider.name, \
                                 len(provider.channels), len(provider.groups), len(provider.series), len(provider.movies)))
                     else:
-                        self.main_window.status(_("Failed to download playlist from %s") %  provider.name, provider)
+                        self.main_window.status(self._("Failed to download playlist from %s") %  provider.name, provider)
 
                 else:
                     # Load xtream class
-                    from xtream import XTream
+                    
 
                     # Download via Xtream
                     self.x = XTream(
@@ -146,7 +145,7 @@ class AppLogic:
             provider = Provider(name=name, provider_info=None)
             self.providers.append(provider)
         provider.type_id = type_id
-        provider.url = self.main_window.get_url()
+        provider.url = self.get_url()
         provider.username = self.main_window.username_entry.get_text()
         provider.password = self.main_window.password_entry.get_text()
         provider.epg = self.main_window.epg_entry.get_text()
@@ -266,7 +265,7 @@ class AppLogic:
 
     @idle_function
     def refresh_channel_logo(self, channel, image):
-        image.set_from_surface(self.main_window.get_channel_surface(channel.logo_path))
+        image.set_from_surface(self.get_channel_surface(channel.logo_path))
 
     def get_channel_surface(self, path):
         try:

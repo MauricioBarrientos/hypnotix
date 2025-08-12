@@ -2,14 +2,11 @@
 import gettext
 import locale
 import os
-import shutil
 import sys
 import time
-import traceback
 import warnings
 import subprocess
 from functools import partial
-from pathlib import Path
 
 # Force X11 on a Wayland session
 if "WAYLAND_DISPLAY" in os.environ:
@@ -23,17 +20,14 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("XApp", "1.0")
 from gi.repository import Gtk, Gdk, Gio, XApp, GdkPixbuf, GLib, Pango
-from logic import AppLogic
+from logic import AppLogic, PROVIDER_TYPE_URL, PROVIDER_TYPE_LOCAL, PROVIDER_TYPE_XTREAM, PROVIDER_TYPE_NAME
 
 import mpv
-import requests
 import setproctitle
 from imdb import IMDb
 from unidecode import unidecode
 
-from common import Manager, Provider, Channel, MOVIES_GROUP, PROVIDERS_PATH, SERIES_GROUP, TV_GROUP,\
-    async_function, idle_function
-
+from common import Manager, Channel, MOVIES_GROUP, SERIES_GROUP, TV_GROUP, async_function, idle_function
 
 setproctitle.setproctitle("hypnotix")
 
@@ -45,8 +39,6 @@ locale.bindtextdomain(APP, LOCALE_DIR)
 gettext.bindtextdomain(APP, LOCALE_DIR)
 gettext.textdomain(APP)
 _ = gettext.gettext
-
-
 
 
 UPDATE_BR_INTERVAL = 5
@@ -132,7 +124,7 @@ class MainWindow:
         self.mpv = None
         self.ia = IMDb()
 
-        self.app_logic = AppLogic(self)
+        self.app_logic = AppLogic(self, _)
 
         self.page_is_loading = False # used to ignore signals while we set widget states
 
@@ -432,8 +424,6 @@ class MainWindow:
         surface = Gdk.cairo_surface_create_from_pixbuf(pixbuf, scale)
         return surface
 
-    
-
     def add_flag(self, code, box):
         path = f"/usr/share/circle-flags-svg/{code.lower()}.svg"
         if os.path.exists(path):
@@ -484,10 +474,8 @@ class MainWindow:
             name = group.name.lower().replace("(", " ").replace(")", " ")
             added_words = []
 
-            found_flag = False
             for country_name in COUNTRY_CODES.keys():
                 if country_name.lower() == group.name.lower():
-                    found_flag = True
                     self.add_flag(COUNTRY_CODES[country_name], box)
                     break
 
@@ -653,8 +641,6 @@ class MainWindow:
         self.settings.set_boolean("use-local-ytdlp", widget.get_active())
         if widget.get_active():
             self.app_logic.update_ytdlp()
-
-    
 
     def on_go_back_button(self, widget=None):
         self.navigate_to(self.back_page)
@@ -1136,8 +1122,6 @@ class MainWindow:
 
         self.providers_flowbox.show_all()
 
-    
-
     def open_new_channel(self, widget):
         self.new_name_entry.grab_focus()
         self.new_name_entry.set_text("")
@@ -1149,29 +1133,15 @@ class MainWindow:
     def open_preferences(self, widget):
         self.navigate_to("preferences_page")
 
-    
-
-    
-
     def on_close_info_window(self, widget, event):
         self.info_window.hide()
         return True
-
-    
-
-    
-
-    
 
     def on_delete_no_button(self, widget):
         self.navigate_to("providers_page")
 
     def on_reset_no_button(self, widget):
         self.navigate_to("providers_page")
-
-    
-
-    
 
     def on_browse_button(self, widget):
         dialog = Gtk.FileChooserDialog(parent=self.window, action=Gtk.FileChooserAction.OPEN)
@@ -1188,53 +1158,6 @@ class MainWindow:
     ######################
     #### PREFERENCES #####
     ######################
-
-    
-
-    
-
-    def set_provider_type(self, type_id):
-        widgets = [
-            self.path_entry,
-            self.path_label,
-            self.browse_button,
-            self.url_entry,
-            self.url_label,
-            self.username_entry,
-            self.username_label,
-            self.password_entry,
-            self.password_label,
-            self.epg_label,
-            self.epg_entry,
-        ]
-        for widget in widgets:
-            widget.hide()
-        visible_widgets = []
-        if type_id == PROVIDER_TYPE_URL:
-            visible_widgets.append(self.url_entry)
-            visible_widgets.append(self.url_label)
-            visible_widgets.append(self.epg_label)
-            visible_widgets.append(self.epg_entry)
-        elif type_id == PROVIDER_TYPE_LOCAL:
-            visible_widgets.append(self.path_entry)
-            visible_widgets.append(self.path_label)
-            visible_widgets.append(self.browse_button)
-        elif type_id == PROVIDER_TYPE_XTREAM:
-            visible_widgets.append(self.url_entry)
-            visible_widgets.append(self.url_label)
-            visible_widgets.append(self.username_entry)
-            visible_widgets.append(self.username_label)
-            visible_widgets.append(self.password_entry)
-            visible_widgets.append(self.password_label)
-            visible_widgets.append(self.epg_label)
-            visible_widgets.append(self.epg_entry)
-        else:
-            print("Incorrect provider type: ", type_id)
-
-        for widget in visible_widgets:
-            widget.show()
-
-    
 
     def on_new_ok_button(self, widget):
         name = self.new_name_entry.get_text()
@@ -1268,8 +1191,6 @@ class MainWindow:
         for widget in (self.new_url_entry, self.new_logo_entry):
             if "://" not in widget.get_text():
                 self.new_ok_button.set_sensitive(False)
-
-    
 
     ##############################
     def open_info(self, widget):
@@ -1374,7 +1295,6 @@ class MainWindow:
         modifier = event.get_state() & persistant_modifiers
         # Bool of Control or Shift modifier states
         ctrl = modifier == Gdk.ModifierType.CONTROL_MASK
-        shift = modifier == Gdk.ModifierType.SHIFT_MASK
 
         if ctrl and event.keyval == Gdk.KEY_r:
             self.app_logic.reload(page=None, refresh=True)
@@ -1399,22 +1319,6 @@ class MainWindow:
             self.on_prev_channel()
         elif event.keyval == Gdk.KEY_Right:
             self.on_next_channel()
-        # elif event.keyval == Gdk.KEY_Up:
-        #     # Up of in the list
-        #     pass
-        # elif event.keyval == Gdk.KEY_Down:
-        #     # Down of in the list
-        #     pass
-        # elif event.keyval == Gdk.KEY_Escape:
-        #    # Go back one level
-        #    pass
-        # #elif event.keyval == Gdk.KEY_Return:
-        #     # Same as click
-        # #    pass
-
-    
-
-    
 
     @idle_function
     def status(self, string, provider=None):
